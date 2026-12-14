@@ -74,6 +74,7 @@ set(APPLIB_SOURCES
     src/DialogPage.cpp
     src/ScrollPage.cpp
     src/HeaderButtonPage.cpp
+    src/TimelinePage.cpp
     src/AppFont.cpp
 )
 
@@ -88,6 +89,7 @@ set(APPLIB_HEADERS
     inc/DialogPage.h
     inc/ScrollPage.h
     inc/HeaderButtonPage.h
+    inc/TimelinePage.h
     inc/AppFont.h
 )
 

@@ -13,20 +13,27 @@
  * 每个用例自建 MainWindow 实例，无跨用例共享状态。
  */
 
+#include <array>
+
+#include <QtTest/QSignalSpy>
 #include <QtTest/QtTest>
 #include <QtWidgets/QAction>
 #include <QtWidgets/QCheckBox>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialog>
+#include <QtWidgets/QMenu>
 #include <QtWidgets/QTabWidget>
 #include <QtWidgets/QStatusBar>
 #include <QtWidgets/QToolBar>
 #include <QtWidgets/QMenuBar>
 #include <QtWidgets/QLabel>
+#include <QtWidgets/QLCDNumber>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QScrollBar>
 
 #include "CarbonUIAboutQtDialog.h"
+#include "CarbonUITimeline.h"
 #include "DialogPage.h"
 #include "MainWindow.h"
 
@@ -387,7 +394,7 @@ class MainWindowTest : public QObject {
 	/**
 	 * @test   MainWindowUiTest.ScrollPageDemonstratesAreaAndBars
 	 * @brief  行为断言：新增「滚动」页装好 CarbonUIQScrollArea 与两种滚动条。
-	 * @details 目的：锁住第 7 个 Tab（滚动）确实存在且演示对象齐全——滚动区内部
+	 * @details 目的：锁住第 9 个 Tab（滚动）确实存在且演示对象齐全——滚动区内部
 	 *          两条滚动条由 CarbonUIQScrollBar 刷过（8px 命中范围、常态 4px），竖直条来自
 	 *          CarbonUIQScrollBar 构造函数、水平条来自原生 QScrollBar +
 	 *          applyStyle()，取值变化会同步数值标签。
@@ -439,6 +446,297 @@ class MainWindowTest : public QObject {
 			verticalBar->setValue(72);
 			QVERIFY(value->text().contains(QStringLiteral("72")));
 		}
+	}
+
+	/**
+	 * @test   MainWindowUiTest.TimelinePageDrivesThreeStates
+	 * @brief  行为断言：新增「时间轴」页的三种互斥状态与播放控制全部可用。
+	 * @details 目的：锁住 CarbonUITimeline 的核心契约——录制/录制结束/播放三态
+	 *          互斥切换、数码管随录制刷新、停止后帧数冻结、播放态下滚动条与
+	 *          逐帧/重置按钮的使能关系、播放按钮文字在播放/暂停之间切换。
+	 * @expected 第 8 个 Tab（下标 7）标题为「时间轴」且滚动仍是末页；初始为
+	 *          录制结束态、播放控制禁用；点击录制进入录制态且帧数递增；再次
+	 *          点击冻结帧数；载入示例后进入播放态（120 帧）、首帧不能后退、
+	 *          逐帧与滚动条定位正确、播放按钮文字切换、重置回到第一帧；示例帧数
+	 *          下拉框的 50 / 100 / 250 / 500 / 1000 帧均可载入。
+	 * @priority P1
+	 */
+	void timelinePageDrivesThreeStates() {
+		MainWindow window; // Arrange
+		window.show();
+
+		auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("tabWidget"));
+		QVERIFY(tabs != nullptr);
+		if (tabs != nullptr) {
+			QCOMPARE(tabs->count(), 9);
+			QCOMPARE(tabs->tabText(7), QStringLiteral("时间轴"));
+			QCOMPARE(tabs->tabText(tabs->count() - 1), QStringLiteral("滚动"));
+		}
+
+		auto* timeline = window.findChild<CarbonUITimeline*>(QStringLiteral("carbonUITimeline"));
+		QVERIFY(timeline != nullptr);
+		if (timeline == nullptr) {
+			return; // 兜底：显式返回帮助静态分析器确认解引用安全
+		}
+		if (tabs != nullptr) {
+			tabs->setCurrentIndex(7); // 切到「时间轴」页，保证按钮有可见几何
+		}
+
+		auto* record = window.findChild<QPushButton*>(QStringLiteral("timelineRecordButton"));
+		auto* play = window.findChild<QPushButton*>(QStringLiteral("timelinePlayButton"));
+		auto* previous = window.findChild<QPushButton*>(QStringLiteral("timelinePrevFrameButton"));
+		auto* next = window.findChild<QPushButton*>(QStringLiteral("timelineNextFrameButton"));
+		auto* reset = window.findChild<QPushButton*>(QStringLiteral("timelineResetButton"));
+		auto* frameBar = window.findChild<QScrollBar*>(QStringLiteral("timelineFrameScrollBar"));
+		auto* frameIndex = window.findChild<QLabel*>(QStringLiteral("timelineFrameLabel"));
+		auto* demo = window.findChild<QPushButton*>(QStringLiteral("buttonLoadDemoTimeline"));
+		// 时长/帧数数码管与顶栏帧率下拉框已移除
+		QVERIFY(window.findChild<QLCDNumber*>(QStringLiteral("timelineTimeLcd")) == nullptr);
+		QVERIFY(window.findChild<QComboBox*>(QStringLiteral("timelineFpsCombo")) == nullptr);
+		QVERIFY(record != nullptr);
+		QVERIFY(play != nullptr);
+		QVERIFY(previous != nullptr);
+		QVERIFY(next != nullptr);
+		QVERIFY(reset != nullptr);
+		QVERIFY(frameBar != nullptr);
+		QVERIFY(frameIndex != nullptr);
+		QVERIFY(demo != nullptr);
+		if (record == nullptr || play == nullptr || previous == nullptr || next == nullptr ||
+		    reset == nullptr || frameBar == nullptr || frameIndex == nullptr || demo == nullptr) {
+			return;
+		}
+
+		// 帧率设置已移入设置菜单：录制态下可通过菜单项单选切换
+		auto* fps30 = window.findChild<QAction*>(QStringLiteral("timelineFpsAction_30"));
+		auto* fps60 = window.findChild<QAction*>(QStringLiteral("timelineFpsAction_60"));
+		QVERIFY(fps30 != nullptr);
+		QVERIFY(fps60 != nullptr);
+		if (fps30 == nullptr || fps60 == nullptr) {
+			return; // 兜底：显式返回帮助静态分析器确认解引用安全
+		}
+		QCOMPARE(timeline->recordingFrameRate(), 30);
+		QVERIFY(fps30->isChecked());
+		fps60->trigger();
+		QCOMPARE(timeline->recordingFrameRate(), 60);
+		QVERIFY(fps60->isChecked());
+		QVERIFY(!fps30->isChecked());
+		fps30->trigger();
+		QCOMPARE(timeline->recordingFrameRate(), 30);
+
+		// 初始：录制结束态（空数据形态），播放控制禁用
+		QCOMPARE(timeline->state(), CarbonUITimeline::State::Recorded);
+		QCOMPARE(record->toolTip(), QStringLiteral("录制"));
+		QVERIFY(!record->icon().isNull());
+		QCOMPARE(record->size(), QSize(30, 30));
+		QVERIFY(!play->isEnabled());
+		QVERIFY(!next->isEnabled());
+		QVERIFY(!reset->isEnabled());
+
+		// 进入录制态：按钮文字切换，帧数随时长递增
+		QTest::mouseClick(record, Qt::LeftButton);
+		QCOMPARE(timeline->state(), CarbonUITimeline::State::Recording);
+		QCOMPARE(record->toolTip(), QStringLiteral("停止录制"));
+		QTRY_VERIFY(timeline->recordingFrames() >= 1);
+
+		// 停止录制：回到录制结束态，帧数冻结在最后一帧
+		QTest::mouseClick(record, Qt::LeftButton);
+		QCOMPARE(timeline->state(), CarbonUITimeline::State::Recorded);
+		const int frozenFrames = timeline->recordingFrames();
+		QTest::qWait(60);
+		QCOMPARE(timeline->recordingFrames(), frozenFrames);
+
+		// 进入播放态：载入示例文件（120 帧 / 30 fps）
+		QTest::mouseClick(demo, Qt::LeftButton);
+		QCOMPARE(timeline->state(), CarbonUITimeline::State::Playing);
+		QCOMPARE(timeline->totalFrames(), 120);
+		QCOMPARE(frameBar->maximum(), 119);
+		QCOMPARE(timeline->currentFrame(), 1);
+		QVERIFY(play->isEnabled());
+		QVERIFY(next->isEnabled());
+		QVERIFY(!previous->isEnabled()); // 首帧不能后退
+		QVERIFY(reset->isEnabled());
+
+		// 逐帧：下一帧生效，上一帧随之使能
+		QTest::mouseClick(next, Qt::LeftButton);
+		QCOMPARE(timeline->currentFrame(), 2);
+		QVERIFY(frameIndex->text().contains(QStringLiteral("2 / 120")));
+		QVERIFY(previous->isEnabled());
+
+		// 滚动条定位：0 基取值 59 对应第 60 帧
+		frameBar->setValue(59);
+		QCOMPARE(timeline->currentFrame(), 60);
+
+		// 播放 / 暂停：图标按钮用提示文字区分两种状态
+		QCOMPARE(play->toolTip(), QStringLiteral("播放"));
+		QTest::mouseClick(play, Qt::LeftButton);
+		QVERIFY(timeline->isPlaying());
+		QCOMPARE(play->toolTip(), QStringLiteral("暂停"));
+		QVERIFY(!play->icon().isNull());
+		QTest::mouseClick(play, Qt::LeftButton);
+		QVERIFY(!timeline->isPlaying());
+		QCOMPARE(play->toolTip(), QStringLiteral("播放"));
+
+		// 回到第一帧
+		QTest::mouseClick(reset, Qt::LeftButton);
+		QCOMPARE(timeline->currentFrame(), 1);
+
+		// 传输条布局：时间码 + 第一帧 / 上一帧 / 播放 / 下一帧 / 最后一帧 / 循环
+		auto* lastFrame = window.findChild<QPushButton*>(QStringLiteral("timelineLastFrameButton"));
+		auto* loop = window.findChild<QPushButton*>(QStringLiteral("timelineLoopButton"));
+		auto* timecode = window.findChild<QLabel*>(QStringLiteral("timelineTimecodeLabel"));
+		QVERIFY(lastFrame != nullptr);
+		QVERIFY(loop != nullptr);
+		QVERIFY(timecode != nullptr);
+		QVERIFY(reset->icon().isNull() == false);
+		QVERIFY(previous->icon().isNull() == false);
+		QVERIFY(next->icon().isNull() == false);
+		QVERIFY(lastFrame->icon().isNull() == false);
+		QVERIFY(loop->icon().isNull() == false);
+		QVERIFY(loop->isCheckable());
+		QVERIFY(!timeline->isLoopPlayback());
+		// 时间框与录制按钮同高，7 个图标按钮同尺寸
+		QCOMPARE(timecode->height(), record->height());
+		QCOMPARE(reset->size(), QSize(30, 30));
+		QCOMPARE(play->size(), QSize(30, 30));
+		QCOMPARE(loop->size(), QSize(30, 30));
+
+		// 快进到最后一帧：停在第 120 帧，末帧按钮随之禁用
+		QTest::mouseClick(lastFrame, Qt::LeftButton);
+		QCOMPARE(timeline->currentFrame(), 120);
+		QVERIFY(!lastFrame->isEnabled());
+		QVERIFY(next->isEnabled() == false);
+		// 30 fps 下第 120 帧 = 119 帧 = 3 秒 29 帧
+		QCOMPARE(timecode->text(), QStringLiteral("0:00:03:29"));
+		QCOMPARE(frameIndex->text(), QStringLiteral("120 / 120"));
+
+		// 循环播放：点击开关后进入循环，播放到末帧回到第一帧继续
+		QTest::mouseClick(loop, Qt::LeftButton);
+		QVERIFY(loop->isChecked());
+		QVERIFY(timeline->isLoopPlayback());
+		QTest::mouseClick(reset, Qt::LeftButton);
+		frameBar->setValue(118); // 第 119 帧，下一次 tick 到末帧后再回到第一帧
+		QTest::mouseClick(play, Qt::LeftButton);
+		QTest::qWait(150);
+		QVERIFY(timeline->isPlaying());
+		QVERIFY(timeline->currentFrame() < 119);
+		QTest::mouseClick(play, Qt::LeftButton);
+		QVERIFY(!timeline->isPlaying());
+
+		// 时间框/帧号框与设置菜单（时间轴单位 / 帧率）的检查拆到独立函数里
+		verifyTimelineSettingsMenu(window, timeline, frameBar);
+
+		// 关闭循环后播放到末帧即停止
+		QTest::mouseClick(loop, Qt::LeftButton);
+		QVERIFY(!timeline->isLoopPlayback());
+		frameBar->setValue(118);
+		QTest::mouseClick(play, Qt::LeftButton);
+		QTest::qWait(150);
+		QVERIFY(!timeline->isPlaying());
+		QCOMPARE(timeline->currentFrame(), 120);
+
+		// 示例帧数下拉框：50 / 100 / 250 / 500 / 1000 帧都能打开并进入播放态
+		auto* demoFrames = window.findChild<QComboBox*>(QStringLiteral("comboDemoTimelineFrames"));
+		QVERIFY(demoFrames != nullptr);
+		if (demoFrames == nullptr) {
+			return;
+		}
+		constexpr std::array<int, 6> expectedChoices{50, 100, 120, 250, 500, 1000};
+		QCOMPARE(demoFrames->count(), 6);
+		for (int choice : expectedChoices) {
+			demoFrames->setCurrentIndex(demoFrames->findData(choice));
+			QCOMPARE(demoFrames->currentData().toInt(), choice);
+			QVERIFY(demo->text().contains(QString::number(choice)));
+			QTest::mouseClick(demo, Qt::LeftButton);
+			QCOMPARE(timeline->state(), CarbonUITimeline::State::Playing);
+			QCOMPARE(timeline->totalFrames(), choice);
+			QCOMPARE(frameBar->maximum(), choice - 1);
+			QCOMPARE(timeline->currentFrame(), 1);
+		}
+	}
+
+	/**
+	 * @brief 检查时间框/帧号框、设置菜单（时间轴单位与帧率分组）（由
+	 *        timelinePageDrivesThreeStates 调用，播放态下执行）。
+	 */
+	void verifyTimelineSettingsMenu(MainWindow& window, CarbonUITimeline* timeline,
+	                                QScrollBar* frameBar) {
+		auto* timecode = window.findChild<QLabel*>(QStringLiteral("timelineTimecodeLabel"));
+		auto* frameLabel = window.findChild<QLabel*>(QStringLiteral("timelineFrameLabel"));
+		QVERIFY(timecode != nullptr);
+		QVERIFY(frameLabel != nullptr);
+		if (timecode == nullptr || frameLabel == nullptr) {
+			return;
+		}
+		QAction* fps30 = nullptr;
+		// 设置菜单只剩时间轴单位（帧 / 时间码）与帧率，「时间显示」分组已移除
+		auto* settings = window.findChild<QPushButton*>(QStringLiteral("timelineSettingsButton"));
+		auto* settingsMenu = window.findChild<QMenu*>(QStringLiteral("timelineSettingsMenu"));
+		auto* unitsFrames = window.findChild<QAction*>(QStringLiteral("timelineUnitsFramesAction"));
+		auto* unitsTimecode =
+		    window.findChild<QAction*>(QStringLiteral("timelineUnitsTimecodeAction"));
+		QVERIFY(settings != nullptr);
+		QVERIFY(settingsMenu != nullptr);
+		QVERIFY(unitsFrames != nullptr);
+		QVERIFY(unitsTimecode != nullptr);
+		QVERIFY(window.findChild<QAction*>(QStringLiteral("timelineTimeDisplayOffAction")) ==
+		        nullptr);
+		QVERIFY(window.findChild<QAction*>(QStringLiteral("timelineTimeDisplayFramesAction")) ==
+		        nullptr);
+		QVERIFY(window.findChild<QAction*>(QStringLiteral("timelineTimeDisplayTimecodeAction")) ==
+		        nullptr);
+		if (settings == nullptr || settingsMenu == nullptr || unitsFrames == nullptr ||
+		    unitsTimecode == nullptr) {
+			return;
+		}
+		QCOMPARE(timeline->timelineUnits(), CarbonUITimeline::TimelineUnits::Frames);
+		QVERIFY(unitsFrames->isChecked());
+		QVERIFY(!settings->icon().isNull());
+
+		// 时间框固定显示时间码；右侧帧号框显示「当前帧 / 总帧数」，两框等宽等高
+		frameBar->setValue(119);
+		QCOMPARE(timecode->text(), QStringLiteral("0:00:03:29"));
+		QCOMPARE(frameLabel->text(), QStringLiteral("120 / 120"));
+		QVERIFY(timecode->isVisibleTo(timeline));
+		QVERIFY(frameLabel->isVisibleTo(timeline));
+		QCOMPARE(frameLabel->height(), timecode->height());
+		QCOMPARE(frameLabel->width(), timecode->width());
+		frameBar->setValue(4);
+		QCOMPARE(timecode->text(), QStringLiteral("0:00:00:04"));
+		QCOMPARE(frameLabel->text(), QStringLiteral("5 / 120"));
+		QCOMPARE(frameLabel->width(), timecode->width());
+
+		// 通过公开接口切换时间轴单位，菜单勾选随之同步
+		QSignalSpy unitsSpy(timeline, &CarbonUITimeline::timelineUnitsChanged);
+		timeline->setTimelineUnits(CarbonUITimeline::TimelineUnits::Timecode);
+		QCOMPARE(timeline->timelineUnits(), CarbonUITimeline::TimelineUnits::Timecode);
+		QVERIFY(unitsTimecode->isChecked());
+		QVERIFY(!unitsFrames->isChecked());
+		QCOMPARE(unitsSpy.count(), 1);
+		unitsFrames->trigger();
+		QCOMPARE(timeline->timelineUnits(), CarbonUITimeline::TimelineUnits::Frames);
+		QCOMPARE(unitsSpy.count(), 2);
+
+		// 帧率菜单与接口同步：换一组可选帧率后菜单项整体重建（旧指针失效）
+		fps30 = nullptr;
+		timeline->setRecordingFrameRates(QVector<int>{24, 30});
+		// 被移除的菜单项延迟删除：等旧项销毁后再查找，避免拿到即将失效的指针
+		QTRY_VERIFY(window.findChild<QAction*>(QStringLiteral("timelineFpsAction_60")) == nullptr);
+		QCOMPARE(window.findChildren<QAction*>(QStringLiteral("timelineFpsAction_30")).size(), 1);
+		auto* fps24 = window.findChild<QAction*>(QStringLiteral("timelineFpsAction_24"));
+		fps30 = window.findChild<QAction*>(QStringLiteral("timelineFpsAction_30"));
+		QVERIFY(fps24 != nullptr);
+		QVERIFY(fps30 != nullptr);
+		if (fps24 == nullptr || fps30 == nullptr) {
+			return;
+		}
+		QCOMPARE(timeline->recordingFrameRate(), 30);
+		QVERIFY(fps30->isChecked());
+		// 只切换当前帧率时菜单项不重建，指针保持有效
+		timeline->setRecordingFrameRate(24);
+		QVERIFY(fps24->isChecked());
+		QVERIFY(!fps30->isChecked());
+		// 播放态下帧率选项不可改
+		QVERIFY(!fps24->isEnabled());
 	}
 };
 

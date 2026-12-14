@@ -142,6 +142,12 @@ TEST(AppScreenshot, TabDialogs) {
 	delete window;
 }
 
+TEST(AppScreenshot, TabTimeline) {
+	MainWindow* window = makeWindowAt(7);
+	verifyAppShot(QStringLiteral("app-tab-timeline"), window);
+	delete window;
+}
+
 TEST(AppScreenshot, DialogTest) {
 	DialogPage page;
 	QDialog* dialog = page.createTestDialog(nullptr);
